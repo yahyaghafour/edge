@@ -34,56 +34,59 @@ button:focus-visible,input:focus-visible,pre:focus-visible{outline:2px solid var
     <label>New password<input id="np1" type="password" autocomplete="new-password" required></label>
     <label>Repeat it<input id="np2" type="password" autocomplete="new-password" required></label>
     <p class="err" id="serr" role="alert"></p><button type="submit" id="setBtn">Set password</button></form>
-  <div id="done" hidden><h1>Password set</h1><p>One step is left: this lock code has to be saved to the page by whoever looks after it. It is not your password.</p>
+  <div id="done" hidden><h1>Password set</h1><p>One step is left: this lock code has to be saved to the page by whoever looks after it. It is not your password. The page opens with your password once that is done.</p>
     <pre id="lockcode" tabindex="0" aria-label="Lock code"></pre>
     <button type="button" id="copy">Copy the lock code</button><button type="button" class="sec" id="go">Open the page</button></div>
   <div id="none" hidden><h1>Private page</h1><p id="nonemsg">This page is not set up yet.</p></div>
 </main>
 <script>
 (()=>{
+/* The page is encrypted to a public key. The matching private key is made from the password, in this browser only. */
 const LS='edge_key_v1',ITER=600000,$=s=>document.querySelector(s);
+const NONE='This page is not set up yet.',NET='The page could not be loaded. Check your connection and reload.',OLD='This browser is too old to open the page. Update it and try again.';
 const show=id=>['wait','enter','setup','done','none'].forEach(n=>$('#'+n).hidden=n!==id);
-const b64=u=>btoa(String.fromCharCode(...u)),unb=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+const b64=u=>btoa(String.fromCharCode(...u)),unb=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),utf=s=>new TextEncoder().encode(s);
 const store={get(){try{return localStorage.getItem(LS)}catch(e){return null}},set(v){try{localStorage.setItem(LS,v)}catch(e){}},del(){try{localStorage.removeItem(LS)}catch(e){}}};
 const fail=m=>{$('#nonemsg').textContent=m;show('none')};
-let blob=null,lock=null,setupK=null;
+const X={name:'X25519'},P8=Uint8Array.from([48,46,2,1,0,48,5,6,3,43,101,110,4,34,4,32]),G=new Uint8Array(32);G[0]=9;
+let blob=null,lock=null;
 async function payload(){if(!blob){const r=await fetch('app.enc',{cache:'no-cache'});if(!r.ok)throw new Error('missing');blob=new Uint8Array(await r.arrayBuffer())}return blob}
-async function decrypt(K){const b=await payload(),key=await crypto.subtle.importKey('raw',K,'AES-GCM',false,['decrypt']);
-  return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12)},key,b.subarray(12)))}
+async function seedOf(pw,salt,iter){const base=await crypto.subtle.importKey('raw',utf(pw),'PBKDF2',false,['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:iter,hash:'SHA-256'},base,256))}
+async function priv(seed,ext){const p=new Uint8Array(48);p.set(P8);p.set(seed,16);return crypto.subtle.importKey('pkcs8',p,X,!!ext,['deriveBits'])}
+async function dh(seed,pub){const pk=await crypto.subtle.importKey('raw',pub,X,false,[]);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:'X25519',public:pk},await priv(seed),256))}
+async function pubOf(seed){try{return await dh(seed,G)}catch(e){const j=await crypto.subtle.exportKey('jwk',await priv(seed,true));return unb(j.x.replace(/-/g,'+').replace(/_/g,'/'))}}
+async function decrypt(seed){const b=await payload(),eph=b.subarray(0,32);
+  const hk=await crypto.subtle.importKey('raw',await dh(seed,eph),'HKDF',false,['deriveKey']);
+  const key=await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:eph,info:utf('edge-v1')},hk,{name:'AES-GCM',length:256},false,['decrypt']);
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(32,44)},key,b.subarray(44)))}
 function render(html){document.open();document.write(html);document.close()}
-async function wrapKey(pw,salt,iter){const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
-  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:iter,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+const why=e=>e&&e.name==='OperationError'?'key':e&&e.message==='missing'?'none':'net';
 
 async function start(){
-  if(!(window.crypto&&crypto.subtle))return fail('This browser cannot open the page. Use a current Safari or Chrome.');
+  if(!(window.crypto&&crypto.subtle))return fail(OLD);
+  try{await crypto.subtle.importKey('raw',G,X,false,[])}catch(e){return fail(OLD)}
   if(location.search==='?lock'){store.del();history.replaceState(null,'',location.pathname)}
-  if(location.hash.startsWith('#setup=')){
-    let K;try{K=unb(location.hash.slice(7))}catch(e){K=null}
-    history.replaceState(null,'',location.pathname);
-    try{if(!K||K.length!==32)throw 0;await decrypt(K)}catch(e){return fail('This setup link does not match the page.')}
-    setupK=K;store.set(b64(K));show('setup');$('#np1').focus();return}
+  if(location.search==='?setup'){show('setup');$('#np1').focus();return}
   const s=store.get();
-  if(s){try{return render(await decrypt(unb(s)))}catch(e){if(e&&e.name==='OperationError')store.del();else return fail('The page could not be loaded. Check your connection and reload.')}}
-  try{const r=await fetch('lock.json',{cache:'no-cache'});if(r.status===404)return fail('This page is not set up yet.');if(!r.ok)throw 0;lock=await r.json()}
-  catch(e){return fail('The page could not be loaded. Check your connection and reload.')}
+  if(s){try{return render(await decrypt(unb(s)))}catch(e){const w=why(e);if(w==='key')store.del();else return fail(w==='none'?NONE:NET)}}
+  try{const r=await fetch('lock.json',{cache:'no-cache'});if(r.status===404)return fail(NONE);if(!r.ok)throw 0;lock=await r.json()}catch(e){return fail(NET)}
   show('enter');$('#pw').focus();
 }
 $('#enter').addEventListener('submit',async e=>{e.preventDefault();const btn=$('#openBtn');$('#err').textContent='';btn.disabled=true;
-  try{const wk=await wrapKey($('#pw').value,unb(lock.salt),lock.iter);
-    const K=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb(lock.iv)},wk,unb(lock.wk)));
-    const html=await decrypt(K);store.set(b64(K));render(html)}
-  catch(x){btn.disabled=false;$('#err').textContent=x&&x.name==='OperationError'?'That password is not right.':'The page could not be loaded. Check your connection and try again.';$('#pw').select()}});
+  try{const seed=await seedOf($('#pw').value,unb(lock.salt),lock.iter),html=await decrypt(seed);store.set(b64(seed));render(html)}
+  catch(x){btn.disabled=false;const w=why(x);$('#err').textContent=w==='key'?'That password is not right.':w==='none'?NONE:'The page could not be loaded. Check your connection and try again.';$('#pw').select()}});
 $('#setup').addEventListener('submit',async e=>{e.preventDefault();const a=$('#np1').value,b=$('#np2').value,btn=$('#setBtn');
   if(a.length<10){$('#serr').textContent='Use at least 10 characters.';return}
   if(a!==b){$('#serr').textContent='The two passwords are not the same.';return}
   $('#serr').textContent='';btn.disabled=true;
-  try{const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
-    const wk=await wrapKey(a,salt,ITER),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},wk,setupK));
-    $('#np1').value=$('#np2').value='';
-    $('#lockcode').textContent=JSON.stringify({v:1,iter:ITER,salt:b64(salt),iv:b64(iv),wk:b64(ct)});show('done')}
-  catch(x){btn.disabled=false;$('#serr').textContent='That did not work. Reload the setup link and try again.'}});
+  try{const salt=crypto.getRandomValues(new Uint8Array(16)),seed=await seedOf(a,salt,ITER),pub=await pubOf(seed);
+    $('#np1').value=$('#np2').value='';store.set(b64(seed));
+    $('#lockcode').textContent=JSON.stringify({v:2,iter:ITER,salt:b64(salt),pub:b64(pub)});show('done')}
+  catch(x){btn.disabled=false;$('#serr').textContent='That did not work. Reload this page and try again.'}});
 $('#copy').addEventListener('click',async()=>{const t=$('#lockcode');try{await navigator.clipboard.writeText(t.textContent)}catch(e){const r=document.createRange();r.selectNodeContents(t);const g=getSelection();g.removeAllRanges();g.addRange(r);try{document.execCommand('copy')}catch(x){}}$('#copy').textContent='Copied'});
-$('#go').addEventListener('click',async()=>{try{render(await decrypt(setupK))}catch(e){fail('The page could not be loaded. Check your connection and reload.')}});
+$('#go').addEventListener('click',()=>{location.href=location.pathname});
 start();
 })();
 </script>
