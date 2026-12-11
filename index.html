@@ -14,12 +14,12 @@ main{width:min(400px,100%);background:var(--panel);border:1px solid var(--rule);
 h1{font-size:20px;line-height:1.2;margin:0 0 6px}
 p{margin:0 0 14px;color:var(--mut);font-size:14px}
 label{display:grid;gap:4px;font-size:13px;color:var(--mut);margin-bottom:12px}
-input,textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--rule);padding:10px;min-height:44px;width:100%}
-textarea{min-height:120px;font:12px/1.4 ui-monospace,Menlo,monospace;word-break:break-all;resize:none}
+input{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--rule);padding:10px;min-height:44px;width:100%}
+pre{margin:0 0 12px;padding:10px;min-height:60px;border:1px solid var(--rule);background:var(--bg);font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;user-select:all;-webkit-user-select:all}
 button{font:inherit;min-height:44px;padding:0 18px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer;font-weight:500;width:100%}
 button.sec{background:transparent;color:var(--ink);margin-top:8px}
 button[disabled]{opacity:.6;cursor:progress}
-button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--brick);outline-offset:2px}
+button:focus-visible,input:focus-visible,pre:focus-visible{outline:2px solid var(--brick);outline-offset:2px}
 .err{color:var(--brick);min-height:21px;margin:0 0 10px}
 [hidden]{display:none!important}
 </style>
@@ -35,7 +35,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
     <label>Repeat it<input id="np2" type="password" autocomplete="new-password" required></label>
     <p class="err" id="serr" role="alert"></p><button type="submit" id="setBtn">Set password</button></form>
   <div id="done" hidden><h1>Password set</h1><p>One step is left: this lock code has to be saved to the page by whoever looks after it. It is not your password.</p>
-    <textarea id="lockcode" readonly aria-label="Lock code"></textarea>
+    <pre id="lockcode" tabindex="0" aria-label="Lock code"></pre>
     <button type="button" id="copy">Copy the lock code</button><button type="button" class="sec" id="go">Open the page</button></div>
   <div id="none" hidden><h1>Private page</h1><p id="nonemsg">This page is not set up yet.</p></div>
 </main>
@@ -80,9 +80,9 @@ $('#setup').addEventListener('submit',async e=>{e.preventDefault();const a=$('#n
   try{const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
     const wk=await wrapKey(a,salt,ITER),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},wk,setupK));
     $('#np1').value=$('#np2').value='';
-    $('#lockcode').value=JSON.stringify({v:1,iter:ITER,salt:b64(salt),iv:b64(iv),wk:b64(ct)});show('done')}
+    $('#lockcode').textContent=JSON.stringify({v:1,iter:ITER,salt:b64(salt),iv:b64(iv),wk:b64(ct)});show('done')}
   catch(x){btn.disabled=false;$('#serr').textContent='That did not work. Reload the setup link and try again.'}});
-$('#copy').addEventListener('click',async()=>{const t=$('#lockcode');try{await navigator.clipboard.writeText(t.value)}catch(e){t.select();try{document.execCommand('copy')}catch(x){}}$('#copy').textContent='Copied'});
+$('#copy').addEventListener('click',async()=>{const t=$('#lockcode');try{await navigator.clipboard.writeText(t.textContent)}catch(e){const r=document.createRange();r.selectNodeContents(t);const g=getSelection();g.removeAllRanges();g.addRange(r);try{document.execCommand('copy')}catch(x){}}$('#copy').textContent='Copied'});
 $('#go').addEventListener('click',async()=>{try{render(await decrypt(setupK))}catch(e){fail('The page could not be loaded. Check your connection and reload.')}});
 start();
 })();
