@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Private</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#fff,#211e1b);--ink:light-dark(#141210,#ece8e2);--mut:light-dark(#5f5a53,#a39d94);--rule:light-dark(#cfcac2,#3a3530);--brick:light-dark(#c8371e,#ff7a5c)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px}
+main{width:min(400px,100%);background:var(--panel);border:1px solid var(--rule);padding:22px}
+h1{font-size:20px;line-height:1.2;margin:0 0 6px}
+p{margin:0 0 14px;color:var(--mut);font-size:14px}
+label{display:grid;gap:4px;font-size:13px;color:var(--mut);margin-bottom:12px}
+input,textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--rule);padding:10px;min-height:44px;width:100%}
+textarea{min-height:120px;font:12px/1.4 ui-monospace,Menlo,monospace;word-break:break-all;resize:none}
+button{font:inherit;min-height:44px;padding:0 18px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer;font-weight:500;width:100%}
+button.sec{background:transparent;color:var(--ink);margin-top:8px}
+button[disabled]{opacity:.6;cursor:progress}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--brick);outline-offset:2px}
+.err{color:var(--brick);min-height:21px;margin:0 0 10px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <div id="wait"><h1>Private page</h1><p>Opening…</p></div>
+  <form id="enter" hidden><h1>Private page</h1><p>Enter the password to open it.</p>
+    <label>Password<input id="pw" type="password" autocomplete="current-password" required></label>
+    <p class="err" id="err" role="alert"></p><button type="submit" id="openBtn">Open</button></form>
+  <form id="setup" hidden><h1>Set the password</h1><p>Choose the password for this page. It is worked out in this browser only and is not sent anywhere. Use at least 10 characters.</p>
+    <label>New password<input id="np1" type="password" autocomplete="new-password" required></label>
+    <label>Repeat it<input id="np2" type="password" autocomplete="new-password" required></label>
+    <p class="err" id="serr" role="alert"></p><button type="submit" id="setBtn">Set password</button></form>
+  <div id="done" hidden><h1>Password set</h1><p>One step is left: this lock code has to be saved to the page by whoever looks after it. It is not your password.</p>
+    <textarea id="lockcode" readonly aria-label="Lock code"></textarea>
+    <button type="button" id="copy">Copy the lock code</button><button type="button" class="sec" id="go">Open the page</button></div>
+  <div id="none" hidden><h1>Private page</h1><p id="nonemsg">This page is not set up yet.</p></div>
+</main>
+<script>
+(()=>{
+const LS='edge_key_v1',ITER=600000,$=s=>document.querySelector(s);
+const show=id=>['wait','enter','setup','done','none'].forEach(n=>$('#'+n).hidden=n!==id);
+const b64=u=>btoa(String.fromCharCode(...u)),unb=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+const store={get(){try{return localStorage.getItem(LS)}catch(e){return null}},set(v){try{localStorage.setItem(LS,v)}catch(e){}},del(){try{localStorage.removeItem(LS)}catch(e){}}};
+const fail=m=>{$('#nonemsg').textContent=m;show('none')};
+let blob=null,lock=null,setupK=null;
+async function payload(){if(!blob){const r=await fetch('app.enc',{cache:'no-cache'});if(!r.ok)throw new Error('missing');blob=new Uint8Array(await r.arrayBuffer())}return blob}
+async function decrypt(K){const b=await payload(),key=await crypto.subtle.importKey('raw',K,'AES-GCM',false,['decrypt']);
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12)},key,b.subarray(12)))}
+function render(html){document.open();document.write(html);document.close()}
+async function wrapKey(pw,salt,iter){const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:iter,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+
+async function start(){
+  if(!(window.crypto&&crypto.subtle))return fail('This browser cannot open the page. Use a current Safari or Chrome.');
+  if(location.search==='?lock'){store.del();history.replaceState(null,'',location.pathname)}
+  if(location.hash.startsWith('#setup=')){
+    let K;try{K=unb(location.hash.slice(7))}catch(e){K=null}
+    history.replaceState(null,'',location.pathname);
+    try{if(!K||K.length!==32)throw 0;await decrypt(K)}catch(e){return fail('This setup link does not match the page.')}
+    setupK=K;store.set(b64(K));show('setup');$('#np1').focus();return}
+  const s=store.get();
+  if(s){try{return render(await decrypt(unb(s)))}catch(e){if(e&&e.name==='OperationError')store.del();else return fail('The page could not be loaded. Check your connection and reload.')}}
+  try{const r=await fetch('lock.json',{cache:'no-cache'});if(r.status===404)return fail('This page is not set up yet.');if(!r.ok)throw 0;lock=await r.json()}
+  catch(e){return fail('The page could not be loaded. Check your connection and reload.')}
+  show('enter');$('#pw').focus();
+}
+$('#enter').addEventListener('submit',async e=>{e.preventDefault();const btn=$('#openBtn');$('#err').textContent='';btn.disabled=true;
+  try{const wk=await wrapKey($('#pw').value,unb(lock.salt),lock.iter);
+    const K=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb(lock.iv)},wk,unb(lock.wk)));
+    const html=await decrypt(K);store.set(b64(K));render(html)}
+  catch(x){btn.disabled=false;$('#err').textContent=x&&x.name==='OperationError'?'That password is not right.':'The page could not be loaded. Check your connection and try again.';$('#pw').select()}});
+$('#setup').addEventListener('submit',async e=>{e.preventDefault();const a=$('#np1').value,b=$('#np2').value,btn=$('#setBtn');
+  if(a.length<10){$('#serr').textContent='Use at least 10 characters.';return}
+  if(a!==b){$('#serr').textContent='The two passwords are not the same.';return}
+  $('#serr').textContent='';btn.disabled=true;
+  try{const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+    const wk=await wrapKey(a,salt,ITER),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},wk,setupK));
+    $('#np1').value=$('#np2').value='';
+    $('#lockcode').value=JSON.stringify({v:1,iter:ITER,salt:b64(salt),iv:b64(iv),wk:b64(ct)});show('done')}
+  catch(x){btn.disabled=false;$('#serr').textContent='That did not work. Reload the setup link and try again.'}});
+$('#copy').addEventListener('click',async()=>{const t=$('#lockcode');try{await navigator.clipboard.writeText(t.value)}catch(e){t.select();try{document.execCommand('copy')}catch(x){}}$('#copy').textContent='Copied'});
+$('#go').addEventListener('click',async()=>{try{render(await decrypt(setupK))}catch(e){fail('The page could not be loaded. Check your connection and reload.')}});
+start();
+})();
+</script>
+</body>
+</html>
