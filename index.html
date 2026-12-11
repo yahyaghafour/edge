@@ -70,7 +70,7 @@ async function start(){
   if(location.search==='?lock'){store.del();history.replaceState(null,'',location.pathname)}
   if(location.search==='?setup'){show('setup');$('#np1').focus();return}
   const s=store.get();
-  if(s){try{return render(await decrypt(unb(s)))}catch(e){const w=why(e);if(w==='key')store.del();else return fail(w==='none'?NONE:NET)}}
+  if(s){try{return render(await decrypt(unb(s)))}catch(e){const w=why(e);if(w!=='key')return fail(w==='none'?NONE:NET)}}   /* a remembered key that no longer fits is kept until a password replaces it */
   try{const r=await fetch('lock.json',{cache:'no-cache'});if(r.status===404)return fail(NONE);if(!r.ok)throw 0;lock=await r.json()}catch(e){return fail(NET)}
   show('enter');$('#pw').focus();
 }
